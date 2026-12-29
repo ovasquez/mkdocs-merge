@@ -1,10 +1,28 @@
 import os.path
 import shutil
 from ruamel.yaml import YAML
+from ruamel.yaml.constructor import SafeConstructor
 
 
 MKDOCS_YML = "mkdocs.yml"
 CONFIG_NAVIGATION = "nav"
+
+
+class _SiteConstructor(SafeConstructor):
+    def construct_python_name(self, name, node):
+        """Read MkDocs extension references as text without importing them."""
+        if not name or self.construct_scalar(node):
+            self.construct_undefined(node)
+        return name
+
+
+_SiteConstructor.add_multi_constructor("tag:yaml.org,2002:python/name:", _SiteConstructor.construct_python_name)
+
+
+def _load_site_config(site_file):
+    yaml = YAML(typ="safe")
+    yaml.Constructor = _SiteConstructor
+    return yaml.load(site_file)
 
 
 def run_merge(master_site, sites, unify_sites, print_func):
@@ -94,8 +112,7 @@ def merge_sites(sites, master_docs_root, unify_sites, print_func):
 
         with open(site_yaml) as site_file:
             try:
-                yaml = YAML(typ="safe")
-                site_data = yaml.load(site_file)
+                site_data = _load_site_config(site_file)
             except Exception:
                 print_func('Error loading the yaml file "' + site_yaml + '". ' "This site will be skipped.")
                 continue
@@ -248,9 +265,8 @@ def get_site_names_from_sites(sites, print_func):
             continue
 
         try:
-            yaml = YAML(typ="safe")
             with open(site_yaml) as site_file:
-                site_data = yaml.load(site_file)
+                site_data = _load_site_config(site_file)
 
             if site_data:
                 try:

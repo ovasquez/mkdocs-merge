@@ -52,6 +52,25 @@ class TestRunMerge(unittest.TestCase):
             },
         )
 
+    def test_merge_site_with_python_name_tags(self):
+        generate_website(self.tmpdir, "Master")
+        generate_website(self.tmpdir, "Blog")
+        with open(os.path.join("Blog", "mkdocs.yml"), "a") as config:
+            config.write(
+                "markdown_extensions:\n"
+                "  - pymdownx.emoji:\n"
+                "      emoji_index: !!python/name:materialx.emoji.twemoji\n"
+                "      emoji_generator: !!python/name:materialx.emoji.to_svg\n"
+            )
+
+        for _ in range(2):
+            merged = mkdocsmerge.merge.run_merge("Master", ["Blog"], False, lambda x: None)
+            self.assertEqual(
+                merged["nav"],
+                [{"Home": "index.md"}, {"Blog Website": [{"Home": "blog_website/index.md"}]}],
+            )
+        self.assertTrue(os.path.isfile(os.path.join("Master", "docs", "blog_website", "index.md")))
+
     def tearDown(self):
         # Avoid leaving the temp directory open until program exit (bug in
         # Windows)
