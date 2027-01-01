@@ -1,5 +1,10 @@
 import os.path
 import shutil
+from io import BytesIO
+
+from mkdocs.config import load_config
+from mkdocs.structure.files import get_files
+from mkdocs.utils import nest_paths
 from ruamel.yaml import YAML
 
 
@@ -51,6 +56,11 @@ def run_merge(master_site, sites, unify_sites, print_func):
     master_docs_dir = master_data.get("docs_dir", "docs")
     master_docs_root = os.path.join(master_site, master_docs_dir)
 
+    # Let MkDocs discover both existing and copied pages on the next build.
+    if master_data.get(CONFIG_NAVIGATION) is None:
+        merge_sites(sites, master_docs_root, unify_sites, print_func, build_nav=False)
+        return master_data
+
     # Get site names that will be merged for deduplication
     site_names_to_merge = get_site_names_from_sites(sites, print_func)
 
@@ -78,7 +88,22 @@ def run_merge(master_site, sites, unify_sites, print_func):
     return master_data
 
 
-def merge_sites(sites, master_docs_root, unify_sites, print_func):
+def discover_nav(docs_dir, site_data):
+    """Use MkDocs' file ordering and exclusions without activating site plugins."""
+    options = {key: site_data[key] for key in ("exclude_docs", "draft_docs", "not_in_nav") if key in site_data}
+    config = load_config(
+        config_file=BytesIO(b"site_name: merge\nplugins: []\n"),
+        docs_dir=os.path.abspath(docs_dir),
+        **options,
+    )
+    pages = get_files(config).documentation_pages()
+    return nest_paths(
+        page.src_path.replace(os.sep, "/") for page in pages
+        if not hasattr(page, "inclusion") or page.inclusion.is_in_nav()
+    )
+
+
+def merge_sites(sites, master_docs_root, unify_sites, print_func, build_nav=True):
     """
     Copies the sites content to the master_docs_root and returns
     the new merged "nav" pages to be added to the master yaml.
@@ -100,17 +125,12 @@ def merge_sites(sites, master_docs_root, unify_sites, print_func):
                 print_func('Error loading the yaml file "' + site_yaml + '". ' "This site will be skipped.")
                 continue
 
-        # Check 'site_data' has the 'nav' mapping
-        if CONFIG_NAVIGATION not in site_data:
-            print_func(
-                'Could not find the "nav" entry in the yaml file: "' + site_yaml + '", this site will be skipped.'
+        if CONFIG_NAVIGATION not in site_data and "pages" in site_data:
+            raise ValueError(
+                "The site " + site_yaml + ' has the "pages" setting in the YAML file which is not '
+                "supported since MkDocs 1.0 and is not supported anymore by MkDocs Merge. Please "
+                "update your site to MkDocs 1.0 or higher."
             )
-            if "pages" in site_data:
-                raise ValueError(
-                    "The site " + site_yaml + ' has the "pages" setting in the YAML file which is not '
-                    "supported since MkDocs 1.0 and is not supported anymore by MkDocs Merge. Please "
-                    "update your site to MkDocs 1.0 or higher."
-                )
 
         try:
             site_name = str(site_data["site_name"])
@@ -141,8 +161,12 @@ def merge_sites(sites, master_docs_root, unify_sites, print_func):
             continue
 
         # Update the nav data with the new path after files have been copied
-        update_navs(site_data[CONFIG_NAVIGATION], site_root, print_func=print_func)
-        merge_single_site(new_navs, site_name, site_data[CONFIG_NAVIGATION], unify_sites)
+        if build_nav:
+            nav = site_data.get(CONFIG_NAVIGATION)
+            if nav is None:
+                nav = discover_nav(old_site_docs, site_data)
+            update_navs(nav, site_root, print_func=print_func)
+            merge_single_site(new_navs, site_name, nav, unify_sites)
 
         # Inform the user
         print_func('Successfully merged site located in "' + site + '" as sub-site "' + site_name + '"\n')

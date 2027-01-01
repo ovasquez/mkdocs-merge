@@ -2,6 +2,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 import mkdocsmerge.merge
 
@@ -14,6 +15,43 @@ class TestRunMerge(unittest.TestCase):
         self.tmpdir = tempfile.mkdtemp()
         self.owd = os.getcwd()
         os.chdir(self.tmpdir)
+
+    def test_implicit_master_keeps_automatic_navigation(self):
+        master = Path("Master")
+        master.mkdir()
+        config = master / "mkdocs.yml"
+        config.write_text("site_name: Master\n# navigation is automatic\n")
+        generate_website(self.tmpdir, "Child")
+
+        data = mkdocsmerge.merge.run_merge("Master", ["Child"], True, lambda x: None)
+
+        self.assertNotIn("nav", data)
+        self.assertEqual(config.read_text(), "site_name: Master\n# navigation is automatic\n")
+        self.assertTrue((master / "docs/child_website/index.md").is_file())
+
+    def test_implicit_site_discovers_markdown_under_custom_docs_dir(self):
+        generate_website(self.tmpdir, "Master")
+        docs = Path("Child/manual")
+        (docs / "guide").mkdir(parents=True)
+        Path("Child/mkdocs.yml").write_text("site_name: Child Site\ndocs_dir: manual\n")
+        (docs / "index.md").write_text("# Home")
+        (docs / "guide/install.md").write_text("# Install")
+        (docs / "image.png").write_bytes(b"")
+
+        for _ in range(2):
+            data = mkdocsmerge.merge.run_merge("Master", ["Child"], True, lambda x: None)
+            self.assertEqual(data["nav"], [
+                {"Home": "index.md"},
+                {"Child Site": ["child_site/index.md", {"Guide": ["child_site/guide/install.md"]}]},
+            ])
+        self.assertTrue(Path("Master/docs/child_site/image.png").is_file())
+
+    def test_legacy_pages_setting_is_still_rejected(self):
+        generate_website(self.tmpdir, "Master")
+        Path("Child").mkdir()
+        Path("Child/mkdocs.yml").write_text("site_name: Child\npages: [index.md]\n")
+        with self.assertRaisesRegex(ValueError, "pages"):
+            mkdocsmerge.merge.run_merge("Master", ["Child"], True, lambda x: None)
 
     def test_run_merge(self):
 
